@@ -4,8 +4,10 @@ import CdpClient
 import CdpTarget
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import maestro.Capability
 import maestro.DeviceInfo
+import maestro.DeviceUnreachableException
 import maestro.device.DeviceOrientation
 import maestro.Driver
 import maestro.KeyCode
@@ -65,6 +67,9 @@ class CdpWebDriver(
     private lateinit var cdpClient: CdpClient
 
     internal var seleniumDriver: org.openqa.selenium.WebDriver? = null
+    internal var chromeDriverService: ChromeDriverService? = null
+    private var browserProcess: ProcessHandle? = null
+    private val ownedBrowserProcesses = mutableSetOf<ProcessHandle>()
     private var maestroWebScript: String? = null
     private var lastSeenWindowHandles = setOf<String>()
     private var injectedArguments: Map<String, Any> = emptyMap()
@@ -111,8 +116,9 @@ class CdpWebDriver(
         val driverService = ChromeDriverService.Builder()
             .withLogLevel(ChromiumDriverLogLevel.OFF)
             .build()
+        chromeDriverService = driverService
 
-        val driver = ChromeDriver(
+        val driver = try { ChromeDriver(
             driverService,
             ChromeOptions().apply {
                 addArguments("--remote-allow-origins=*")
@@ -140,7 +146,24 @@ class CdpWebDriver(
                     }
                 }
             }
-        )
+        ) } catch (e: Exception) {
+            // 시작 실패로 생성된 ChromeDriver 서비스도 남기지 않는다.
+            runCatching { driverService.stop() }
+            chromeDriverService = null
+            throw e
+        }
+
+        // 로컬 ChromeDriver가 반환한 브라우저 PID 중 현재 JVM의 자식만 소유한다.
+        val browserPid = (driver.capabilities.getCapability("goog:processID") as? Number)?.toLong()
+        if (browserPid != null) {
+            browserProcess = ProcessHandle.current().descendants().use { children ->
+                children.filter { it.pid() == browserPid }.findFirst().orElse(null)
+            }
+        }
+        browserProcess?.let { root ->
+            ownedBrowserProcesses.add(root)
+            root.descendants().use { ownedBrowserProcesses.addAll(it.toList()) }
+        }
 
         val options = driver.capabilities.getCapability("goog:chromeOptions") as Map<String, Any>
         val debuggerAddress = options["debuggerAddress"] as String
@@ -156,6 +179,19 @@ class CdpWebDriver(
 
     private fun ensureOpen(): org.openqa.selenium.WebDriver {
         return seleniumDriver ?: error("Driver is not open")
+    }
+
+    // 닫힌 창과 끊긴 ChromeDriver를 작업 전에 확인해 MCP가 세션을 새로 만들 수 있게 한다.
+    fun checkConnection() {
+        try {
+            val driver = ensureOpen()
+            val current = driver.windowHandle
+            if (current !in driver.windowHandles) error("The browser window is closed")
+            // Selenium 세션만 살아 있고 CDP 연결이 끊긴 경우도 복구 대상으로 분류한다.
+            if (::cdpClient.isInitialized) runBlocking { withTimeout(5000) { currentTarget() } }
+        } catch (e: Exception) {
+            throw DeviceUnreachableException("webSession", e)
+        }
     }
 
     /**
@@ -219,7 +255,9 @@ class CdpWebDriver(
                         Thread.sleep(JS_EXECUTION_RETRY_DELAY_MS)
                     } else {
                         LOGGER.error("Failed to execute JS", e)
-                        return@runBlocking null
+                        // 연결 오류를 null로 숨겨 deviceInfo의 Int 변환 오류로 바꾸지 않는다.
+                        checkConnection()
+                        throw e
                     }
                 }
             }
@@ -259,17 +297,33 @@ class CdpWebDriver(
 
     override fun close() {
         injectedArguments = emptyMap()
-
+        // quit 실패 후 부모가 바뀌어도 이 세션이 만든 브라우저만 정리하도록 먼저 잡아 둔다.
+        val ownedProcesses = (ownedBrowserProcesses + browserProcess?.let { root ->
+            root.descendants().use { it.toList() } + root
+        }.orEmpty()).toList()
         try {
             seleniumDriver?.quit()
-            webScreenRecorder?.close()
         } catch (e: Exception) {
-            // Swallow the exception to avoid crashing the whole process
+            LOGGER.warn("Failed to quit the web session; cleaning up owned processes", e)
+        } finally {
+            runCatching { webScreenRecorder?.close() }
+            if (::cdpClient.isInitialized) runCatching { cdpClient.close() }
+            runCatching { chromeDriverService?.stop() }
+            ownedProcesses.filter { it.isAlive }.forEach { it.destroy() }
+            // 종료를 기다리는 시간은 세션 전체에서 2초로 제한한다.
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+            ownedProcesses.filter { it.isAlive }.forEach {
+                val remaining = deadline - System.nanoTime()
+                if (remaining > 0) runCatching { it.onExit().get(remaining, java.util.concurrent.TimeUnit.NANOSECONDS) }
+            }
+            ownedProcesses.filter { it.isAlive }.forEach { it.destroyForcibly() }
+            seleniumDriver = null
+            chromeDriverService = null
+            browserProcess = null
+            ownedBrowserProcesses.clear()
+            lastSeenWindowHandles = setOf()
+            webScreenRecorder = null
         }
-
-        seleniumDriver = null
-        lastSeenWindowHandles = setOf()
-        webScreenRecorder = null
     }
 
     override fun deviceInfo(): DeviceInfo {

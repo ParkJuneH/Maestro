@@ -13,6 +13,36 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class AndroidWebViewHierarchyClientTest {
 
+    // placeholder가 있는 입력칸도 DOM의 aria-label로 직접 선택할 수 있어야 한다.
+    @Test
+    fun `merge preserves DOM accessible name beside native hint`() {
+        testMergeHierarchies(
+            "[1-2,hintText=Enter number]",
+            "[1-2,text=Enter number,id=phone,accessibilityText=Phone number]",
+            "[1-2,hintText=Enter number,id=phone,accessibilityText=Phone number]",
+        )
+    }
+
+    // 입력한 값을 유지하면서 같은 입력칸의 접근성 이름도 유지한다.
+    @Test
+    fun `merge preserves DOM accessible name beside entered value`() {
+        testMergeHierarchies(
+            "[1-2,text=123]",
+            "[1-2,text=123,id=phone,accessibilityText=Phone number]",
+            "[1-2,text=123,id=phone,accessibilityText=Phone number]",
+        )
+    }
+
+    // 이미 네이티브가 제공한 이름을 DOM 값으로 덮어쓰지 않는다.
+    @Test
+    fun `merge retains existing native accessible name`() {
+        testMergeHierarchies(
+            "[1-2,text=123,accessibilityText=Native name]",
+            "[1-2,text=123,id=phone,accessibilityText=DOM name]",
+            "[1-2,text=123,accessibilityText=Native name,id=phone]",
+        )
+    }
+
     // Simulates a dead WebView devtools endpoint: the fetch never returns.
     private class HangingDevToolsClient : ChromeDevToolsClient {
         val started = CountDownLatch(1)

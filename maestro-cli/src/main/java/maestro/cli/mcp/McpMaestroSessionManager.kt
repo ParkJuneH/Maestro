@@ -3,6 +3,8 @@ package maestro.cli.mcp
 import device.SimctlIOSDevice
 import ios.xctest.XCTestIOSDevice
 import maestro.Maestro
+import maestro.DeviceConnectionException
+import kotlinx.coroutines.runBlocking
 import maestro.cli.CliError
 import maestro.cli.mcp.viewer.McpViewerDriver
 import maestro.cli.mcp.viewer.McpViewerEvents
@@ -27,17 +29,47 @@ import xcuitest.installer.LocalXCTestInstaller
 import xcuitest.installer.LocalXCTestInstaller.IOSDriverConfig
 import java.util.concurrent.ConcurrentHashMap
 
-internal class McpMaestroSessionManager : AutoCloseable {
+internal class McpMaestroSessionManager(
+    private val sessionFactory: ((String) -> McpMaestroSession)? = null,
+) : AutoCloseable {
     private val sessions = ConcurrentHashMap<String, McpMaestroSession>()
 
     fun <T> withSession(
         deviceId: String,
         block: (McpMaestroSession) -> T,
     ): T {
-        val session = sessions.computeIfAbsent(deviceId) {
-            createSession(deviceId).also { publishConnected(it) }
+        var session = sessions.computeIfAbsent(deviceId) {
+            newSession(deviceId)
         }
-        return block(session)
+        // iOS 연결이 한 번 끊기면 클라이언트가 오류를 유지하므로 작업 전에 세션을 교체한다.
+        // 화면 조작이나 flow 자체는 재실행하지 않아 중복 제출을 피한다.
+        if (session.platform == "ios" || session.platform == "web") {
+            try {
+                if (session.platform == "web") session.checkConnection?.invoke()
+                else runBlocking { session.maestro.deviceInfo() }
+            } catch (e: DeviceConnectionException) {
+                discardSession(deviceId, session)
+                session = sessions.computeIfAbsent(deviceId) { newSession(deviceId) }
+            }
+        }
+        return try {
+            block(session)
+        } catch (e: DeviceConnectionException) {
+            // 실행 중 연결이 끊기면 결과는 호출자에게 돌려주고 다음 호출에서 새로 연결한다.
+            discardSession(deviceId, session)
+            throw e
+        }
+    }
+
+    // 새 세션을 만들고 Viewer에도 새 연결을 알린다.
+    private fun newSession(deviceId: String): McpMaestroSession =
+        (sessionFactory?.invoke(deviceId) ?: createSession(deviceId)).also { publishConnected(it) }
+
+    // 해당 기기의 실패한 세션만 제거하고 정리 오류가 원래 연결 오류를 가리지 않게 한다.
+    private fun discardSession(deviceId: String, session: McpMaestroSession) {
+        if (sessions.remove(deviceId, session)) {
+            runCatching { session.close() }
+        }
     }
 
     private fun publishConnected(session: McpMaestroSession) {
@@ -100,13 +132,15 @@ internal class McpMaestroSessionManager : AutoCloseable {
     }
 
     private fun createWebSession(): McpMaestroSession {
-        val driver = McpViewerDriver(CdpWebDriver(isStudio = false, isHeadless = false, screenSize = null), "web")
+        val webDriver = CdpWebDriver(isStudio = false, isHeadless = false, screenSize = null)
+        val driver = McpViewerDriver(webDriver, "web")
         driver.open()
         return McpMaestroSession(
             maestro = Maestro(driver),
             platform = "web",
             streamDeviceType = null,
             deviceId = WEB_DEVICE_ID,
+            checkConnection = webDriver::checkConnection,
         )
     }
 
@@ -170,6 +204,7 @@ internal class McpMaestroSessionManager : AutoCloseable {
         // null for web sessions, which the viewer doesn't stream.
         val streamDeviceType: StreamDeviceType?,
         val deviceId: String,
+        val checkConnection: (() -> Unit)? = null,
     ) {
         fun close() {
             maestro.close()

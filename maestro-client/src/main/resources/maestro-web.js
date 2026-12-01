@@ -131,6 +131,10 @@
           bounds: getNodeBounds(node, iframeOffsetX, iframeOffsetY),
       }
 
+      // DOM ID가 있어도 입력란의 기존 aria-label을 text 선택에 사용할 수 있게 보존한다.
+      const accessibleName = identifier(node, 'ariaLabel', 'aria-label');
+      if (accessibleName) attributes.accessibilityText = accessibleName;
+
       // Desktop drivers opt in; Android WebView keeps its existing native enabled state.
       if (includeEnabled) {
         attributes.enabled = !node.matches(':disabled') &&

@@ -45,7 +45,7 @@ private const val CDP_RESPONSE_TIMEOUT_MS = 30_000L
 class CdpClient(
     private val host: String = "localhost",
     private val port: Int = 9222
-) {
+) : AutoCloseable {
     private val httpClient = HttpClient(CIO) {
         install(ContentNegotiation) {
             json()
@@ -55,6 +55,11 @@ class CdpClient(
     private val json = Json { ignoreUnknownKeys = true }
     private val idCounter = AtomicInteger(1)
     private val evalMutex = Mutex()
+
+    // 세션 교체 시 이전 CDP 클라이언트의 소켓과 HTTP 엔진을 남기지 않는다.
+    override fun close() {
+        httpClient.close()
+    }
 
     /**
      * Fetches the list of open CDP targets (tabs/pages).
