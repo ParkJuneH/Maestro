@@ -89,7 +89,7 @@
         return typeof attribute === 'string' && attribute !== '' ? attribute : null
     }
 
-    const traverse = (node, includeChildren = true, iframeOffsetX = 0, iframeOffsetY = 0) => {
+    const traverse = (node, includeChildren = true, iframeOffsetX = 0, iframeOffsetY = 0, includeEnabled = false) => {
       if (!node || isInvalidTag(node)) return null
 
       // Traverse into same-origin iframes; skip cross-origin ones silently
@@ -102,7 +102,8 @@
                       iframeDoc.body,
                       true,
                       iframeOffsetX + iframeRect.x,
-                      iframeOffsetY + iframeRect.y
+                      iframeOffsetY + iframeRect.y,
+                      includeEnabled
                   );
               }
           } catch (e) {
@@ -122,12 +123,18 @@
       }
 
       const children = includeChildren
-        ? [...node.children || []].map(child => traverse(child, true, iframeOffsetX, iframeOffsetY)).filter(el => !!el)
+        ? [...node.children || []].map(child => traverse(child, true, iframeOffsetX, iframeOffsetY, includeEnabled)).filter(el => !!el)
         : []
 
       const attributes = {
           text: getNodeText(node),
           bounds: getNodeBounds(node, iframeOffsetX, iframeOffsetY),
+      }
+
+      // Desktop drivers opt in; Android WebView keeps its existing native enabled state.
+      if (includeEnabled) {
+        attributes.enabled = !node.matches(':disabled') &&
+          !node.closest('[aria-disabled="true"]');
       }
 
       // If this is an <option> element, we only want to include it if the parent <select> element is focused.
@@ -166,8 +173,8 @@
     maestro.viewportWidth = 0;
     maestro.viewportHeight = 0;
 
-    maestro.getContentDescription = () => {
-        return traverse(document.body)
+    maestro.getContentDescription = (includeEnabled = false) => {
+        return traverse(document.body, true, 0, 0, includeEnabled)
     }
 
     // Replacer for JSON.stringify of the snapshot. A live DOM node can leak in and, on some frameworks,
@@ -185,13 +192,13 @@
         };
     }
 
-    maestro.queryCss = (selector) => {
+    maestro.queryCss = (selector, includeEnabled = false) => {
         // Returns a list of matching elements for the given CSS selector.
         // Does not include children of discovered elements.
         const elements = document.querySelectorAll(selector);
 
         return Array.from(elements).map(el => {
-            return traverse(el, false);
+            return traverse(el, false, 0, 0, includeEnabled);
         });
     }
 
