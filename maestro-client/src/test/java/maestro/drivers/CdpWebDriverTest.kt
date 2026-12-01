@@ -20,6 +20,20 @@ class CdpWebDriverTest {
     private fun target(id: String, type: String, url: String) =
         CdpTarget(id = id, title = id, url = url, type = type, webSocketDebuggerUrl = "ws://$id")
 
+    // Web state selectors must distinguish enabled, disabled, and missing states.
+    @Test
+    fun `DOM enabled state reaches TreeNode for parents and children`() {
+        val driver = makeDriver()
+        for (enabled in listOf(true, false, null)) {
+            val attributes = mutableMapOf<String, Any>("text" to "Submit", "bounds" to "[0,0][100,20]")
+            if (enabled != null) attributes["enabled"] = enabled
+            val child = mapOf("attributes" to attributes, "children" to emptyList<Any>())
+            val node = driver.parseDomAsTreeNodes(mapOf("attributes" to attributes, "children" to listOf(child)))
+            assertThat(node.enabled).isEqualTo(enabled)
+            assertThat(node.children.single().enabled).isEqualTo(enabled)
+        }
+    }
+
     @Test
     fun `selectTarget prefers the window Selenium holds`() {
         val targets = listOf(

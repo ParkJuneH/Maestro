@@ -236,7 +236,7 @@ class WebDriver(
         var contentDesc: Any? = null
         var retry = 0
         while (contentDesc == null) {
-            contentDesc = executeJS("return window.maestro.getContentDescription()")
+            contentDesc = executeJS("return window.maestro.getContentDescription(true)")
             if (contentDesc == null) {
                 retry++
             }
@@ -281,7 +281,11 @@ class WebDriver(
 
         val children = domRepresentation["children"] as List<Map<String, Any>>
 
-        return TreeNode(attributes = attributes, children = children.map { parseDomAsTreeNodes(it) })
+        return TreeNode(
+            attributes = attributes,
+            children = children.map { parseDomAsTreeNodes(it) },
+            enabled = attrs["enabled"] as? Boolean,
+        )
     }
 
     private fun detectWindowChange() {
@@ -653,7 +657,7 @@ class WebDriver(
 
         // Encode the selector as a JS string literal so selectors containing quotes
         val cssArg = jacksonObjectMapper().writeValueAsString(query.css)
-        val jsResult: Any? = executeJS("return window.maestro.queryCss($cssArg)")
+        val jsResult: Any? = executeJS("return window.maestro.queryCss($cssArg, true)")
 
         if (jsResult == null) {
             return emptyList()
@@ -733,7 +737,7 @@ class WebDriver(
                 window.maestro.viewportY = $iframeY;
                 window.maestro.viewportWidth = $iframeW;
                 window.maestro.viewportHeight = $iframeH;
-                return JSON.stringify(window.maestro.getContentDescription());
+                return JSON.stringify(window.maestro.getContentDescription(true));
             """.trimIndent()) as? String ?: return null
             jacksonObjectMapper().readValue(resultJson, Map::class.java) as? Map<String, Any>
         } catch (e: Exception) {
