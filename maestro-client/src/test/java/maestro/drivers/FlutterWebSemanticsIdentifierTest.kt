@@ -16,6 +16,30 @@ import org.junit.jupiter.api.Test
  */
 class FlutterWebSemanticsIdentifierTest {
 
+    // HTML ID가 있어도 aria-label이 사라져 text 선택이 실패하지 않게 한다.
+    @Test
+    fun `input aria-label is exposed independently of its HTML id`() {
+        assertThat(resolveResourceId(tagName = "input", id = "phone", ariaLabel = "Phone number"))
+            .isEqualTo("phone")
+        assertThat(resolveResourceId(tagName = "input", id = "phone", ariaLabel = "Phone number", attributeToRead = "accessibilityText"))
+            .isEqualTo("Phone number")
+    }
+
+    // ID가 없는 요소에서도 기존 ID 후보 동작을 유지하면서 이름을 함께 제공한다.
+    @Test
+    fun `aria-label remains an id fallback and an accessible name`() {
+        assertThat(resolveResourceId(ariaLabel = "Log in")).isEqualTo("Log in")
+        assertThat(resolveResourceId(ariaLabel = "Log in", attributeToRead = "accessibilityText"))
+            .isEqualTo("Log in")
+    }
+
+    // 이름이 없는 요소에 빈 접근성 이름을 새로 만들지 않는다.
+    @Test
+    fun `missing aria-label does not create an accessible name`() {
+        assertThat(resolveResourceId(id = "phone", attributeToRead = "accessibilityText")).isNull()
+        assertThat(resolveResourceId(id = "phone", ariaLabel = "", attributeToRead = "accessibilityText")).isNull()
+    }
+
     @Test
     fun `resource-id is taken from flt-semantics-identifier when present`() {
         val resourceId = resolveResourceId(
@@ -100,6 +124,7 @@ class FlutterWebSemanticsIdentifierTest {
         title: String? = null,
         htmlFor: String? = null,
         attributes: Map<String, String> = emptyMap(),
+        attributeToRead: String = "resource-id",
     ): String? {
         Context.newBuilder("js").build().use { context ->
             context.eval("js", domScript(tagName, id, ariaLabel, name, title, htmlFor, attributes))
@@ -107,7 +132,7 @@ class FlutterWebSemanticsIdentifierTest {
 
             val value = context.eval(
                 "js",
-                "maestro.getContentDescription().children[0].attributes['resource-id'] ?? null",
+                "maestro.getContentDescription().children[0].attributes['$attributeToRead'] ?? null",
             )
             return if (value.isNull) null else value.asString()
         }

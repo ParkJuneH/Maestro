@@ -113,6 +113,10 @@ class AndroidWebViewHierarchyClient(
             if (baseTexts.isNotEmpty()) {
                 newAttributes.remove("text")
                 newAttributes.remove("hintText")
+            }
+            // 입력값이나 placeholder가 있어도 DOM의 접근성 이름을 버리지 않는다.
+            // 네이티브 접근성 이름이 이미 있으면 그 이름을 유지한다.
+            if (base.treeNode.attributes["accessibilityText"]?.isNotBlank() == true) {
                 newAttributes.remove("accessibilityText")
             }
             if (baseId?.isNotEmpty() == true) newAttributes.remove("resource-id")
