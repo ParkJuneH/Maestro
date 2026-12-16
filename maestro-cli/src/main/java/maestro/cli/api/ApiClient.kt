@@ -83,25 +83,6 @@ class ApiClient(
             return domain ?: "mobile.dev"
         }
 
-    fun sendErrorReport(exception: Exception, commandLine: String) {
-        post<Unit>(
-            path = "/maestro/error",
-            body = mapOf(
-                "exception" to exception,
-                "commandLine" to commandLine
-            )
-        )
-    }
-
-    fun sendScreenReport(maxDepth: Int) {
-        post<Unit>(
-            path = "/maestro/screen",
-            body = mapOf(
-                "maxDepth" to maxDepth
-            )
-        )
-    }
-
     fun getAuthUrl(port: String): String {
         return "$baseUrl/v2/maestroLogin/authUrl?port=$port"
     }
@@ -200,6 +181,7 @@ class ApiClient(
         androidApiLevel: Int?,
         iOSVersion: String? = null,
         priority: UploadPriority? = null,
+        ghActionVersion: String? = EnvUtils.ghActionVersion,
     ): UploadResponse {
         if (appBinaryId == null && appFile == null) throw CliError("Missing required parameter for option '--app-file' or '--app-binary-id'")
         if (appFile != null && !appFile.exists()) throw CliError("App file does not exist: ${appFile.absolutePathString()}")
@@ -317,6 +299,7 @@ class ApiClient(
                 androidApiLevel = androidApiLevel,
                 iOSVersion = iOSVersion,
                 priority = priority,
+                ghActionVersion = ghActionVersion,
             )
         }
 
@@ -332,6 +315,7 @@ class ApiClient(
         val response = try {
             val request = Request.Builder()
                 .header("Authorization", "Bearer $authToken")
+                .apply { ghActionVersion?.let { header("X-GH-ACTION-VERSION", it) } }
                 .url(url)
                 .post(body)
                 .build()
@@ -489,20 +473,6 @@ class ApiClient(
         )
     }
 
-
-    private inline fun <reified T> post(path: String, body: Any): Result<T, Response> {
-        val bodyBytes = JSON.writeValueAsBytes(body)
-        val request = Request.Builder()
-            .post(bodyBytes.toRequestBody("application/json".toMediaType()))
-            .url("$baseUrl$path")
-            .build()
-        val response = client.newCall(request).execute()
-
-        if (!response.isSuccessful) return Err(response)
-        if (Unit is T) return Ok(Unit)
-        val parsed = JSON.readValue(response.body?.bytes(), T::class.java)
-        return Ok(parsed)
-    }
 
     /**
      * Proves nothing was delivered. Needed on top of the body-sent flag: OkHttp retries connection
